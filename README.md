@@ -7,8 +7,8 @@ HANA content lives under `hana/` — folder path encodes the HANA package ID (re
 ```
 hana/
 └── tmp/
-    └── cais/
+    └── abgagt/
         └── <ObjectName>.<hdb-suffix>
 ```
 
-HANA package: `tmp.cais`
+HANA package: `tmp.abgagt`
