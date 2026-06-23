@@ -1,0 +1,3 @@
+VIEW "tmp.abgagt"."TestView" AS
+SELECT "dummy"
+FROM "sys"."dummy"
