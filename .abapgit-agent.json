@@ -1,0 +1,17 @@
+{
+  "project": {
+    "name": "$ABGAGT_HTA_TEST",
+    "description": ""
+  },
+  "safeguards": {
+    "requireFilesForPull": false,
+    "disablePull": false,
+    "disableRun": false,
+    "disableImport": false,
+    "requireImportMessage": false,
+    "disableProbeClasses": false
+  },
+  "conflictDetection": {
+    "mode": "abort"
+  }
+}

@@ -1,3 +1,2 @@
-VIEW "tmp.abgagt"."TestView" AS
-SELECT "dummy"
-FROM "sys"."dummy"
+schema = "HANA_XS_BASE";
+query = "SELECT * FROM DUMMY";

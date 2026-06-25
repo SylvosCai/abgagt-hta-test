@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Calculation:scenario xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:Calculation="http://www.sap.com/ndb/BiModelCalculation.ecore" schemaVersion="2.3" id="ABGAGT_FRAUD_RISK" applyPrivilegeType="SQL_ANALYTIC_PRIVILEGE" defaultClient="$$client$$" defaultLanguage="$$language$$" hierarchiesSQLEnabled="false" translationRelevant="true" visibility="internal" calculationScenarioType="SCRIPT_BASED" dataCategory="DEFAULT" enforceSqlExecution="false" executionSemantic="UNDEFINED" scriptParametersCaseSensitive="true">
+  <origin/>
+  <descriptions defaultDescription="Vendor invoice fraud risk indicators"/>
+  <metadata changedAt="2026-06-24 00:00:00.000"/>
+  <defaultSchema schemaName="SAP_FRA_CORE_S4"/>
+  <localVariables/>
+  <variableMappings/>
+  <informationModelLayout relativeWidthScenario="27"/>
+  <dataSources/>
+  <calculationViews>
+    <calculationView xsi:type="Calculation:SqlScriptView" id="Script_View">
+      <descriptions/>
+      <viewAttributes>
+        <viewAttribute datatype="NVARCHAR" id="RISK_REASON"   length="40"/>
+        <viewAttribute datatype="NVARCHAR" id="BUKRS"         length="4"/>
+        <viewAttribute datatype="NVARCHAR" id="BELNR"         length="10"/>
+        <viewAttribute datatype="NVARCHAR" id="GJAHR"         length="4"/>
+        <viewAttribute datatype="NVARCHAR" id="LIFNR"         length="10"/>
+        <viewAttribute datatype="NVARCHAR" id="VENDOR_NAME"   length="35"/>
+        <viewAttribute datatype="NVARCHAR" id="XBLNR"         length="16"/>
+        <viewAttribute datatype="NVARCHAR" id="BLDAT"         length="8"/>
+        <viewAttribute datatype="NVARCHAR" id="CPUDT"         length="8"/>
+        <viewAttribute datatype="NVARCHAR" id="USNAM"         length="12"/>
+        <viewAttribute datatype="DECIMAL"  id="AMOUNT"        length="13" scale="2"/>
+        <viewAttribute datatype="NVARCHAR" id="WAERS"         length="5"/>
+        <viewAttribute datatype="NVARCHAR" id="DETAIL"        length="60"/>
+      </viewAttributes>
+      <calculatedViewAttributes/>
+      <definition>
+/********* Begin Procedure Script ************/
+BEGIN
+  var_out =
+    /* ---- Signal 1: DUPLICATE_INVOICE ---------------------------------------
+       Same vendor, same vendor-reference number (XBLNR), same amount. The
+       (BUKRS, BELNR, GJAHR) of the row we surface is one of the duplicates;
+       DETAIL reports how many copies were seen. */
+    SELECT 'DUPLICATE_INVOICE'                                  AS RISK_REASON,
+           r.BUKRS, r.BELNR, r.GJAHR, r.LIFNR,
+           IFNULL(l.NAME1, '')                                   AS VENDOR_NAME,
+           r.XBLNR, r.BLDAT, r.CPUDT, r.USNAM,
+           r.RMWWR                                               AS AMOUNT,
+           r.WAERS,
+           'count=' || TO_NVARCHAR(dup.cnt)                       AS DETAIL
+      FROM "SAP_FRA_CORE_S4"."RBKP" r
+      JOIN ( SELECT LIFNR, XBLNR, RMWWR, WAERS, COUNT(*) AS cnt
+               FROM "SAP_FRA_CORE_S4"."RBKP"
+              WHERE XBLNR &lt;&gt; ''
+              GROUP BY LIFNR, XBLNR, RMWWR, WAERS
+              HAVING COUNT(*) &gt; 1 ) dup
+        ON r.LIFNR = dup.LIFNR AND r.XBLNR = dup.XBLNR
+       AND r.RMWWR = dup.RMWWR AND r.WAERS = dup.WAERS
+ LEFT JOIN "SAP_FRA_CORE_S4"."LFA1" l
+        ON l.LIFNR = r.LIFNR
+
+    UNION ALL
+
+    /* ---- Signal 2: ROUND_NUMBER ---------------------------------------------
+       Amount is a whole thousand (>= 1000 and divisible by 1000). Heuristic
+       for fabricated invoices. */
+    SELECT 'ROUND_NUMBER'                                        AS RISK_REASON,
+           r.BUKRS, r.BELNR, r.GJAHR, r.LIFNR,
+           IFNULL(l.NAME1, '')                                   AS VENDOR_NAME,
+           r.XBLNR, r.BLDAT, r.CPUDT, r.USNAM,
+           r.RMWWR                                               AS AMOUNT,
+           r.WAERS,
+           'amount=' || TO_NVARCHAR(r.RMWWR)                      AS DETAIL
+      FROM "SAP_FRA_CORE_S4"."RBKP" r
+ LEFT JOIN "SAP_FRA_CORE_S4"."LFA1" l ON l.LIFNR = r.LIFNR
+     WHERE r.RMWWR &gt;= 1000
+       AND MOD(r.RMWWR, 1000) = 0
+
+    UNION ALL
+
+    /* ---- Signal 3: WEEKEND_POSTING -----------------------------------------
+       CPUDT (system date the invoice was entered) is a Saturday or Sunday.
+       HANA WEEKDAY: Mon=0..Sun=6. */
+    SELECT 'WEEKEND_POSTING'                                     AS RISK_REASON,
+           r.BUKRS, r.BELNR, r.GJAHR, r.LIFNR,
+           IFNULL(l.NAME1, '')                                   AS VENDOR_NAME,
+           r.XBLNR, r.BLDAT, r.CPUDT, r.USNAM,
+           r.RMWWR                                               AS AMOUNT,
+           r.WAERS,
+           'cpudt=' || r.CPUDT                                    AS DETAIL
+      FROM "SAP_FRA_CORE_S4"."RBKP" r
+ LEFT JOIN "SAP_FRA_CORE_S4"."LFA1" l ON l.LIFNR = r.LIFNR
+     WHERE r.CPUDT &lt;&gt; ''
+       AND WEEKDAY(TO_DATE(r.CPUDT, 'YYYYMMDD')) IN (5, 6)
+
+    UNION ALL
+
+    /* ---- Signal 4: VENDOR_NO_TAX_ID ----------------------------------------
+       Vendor has no tax ID at all in master data (all STCD* and STCEG blank).
+       Common for shell-vendor schemes. */
+    SELECT 'VENDOR_NO_TAX_ID'                                    AS RISK_REASON,
+           r.BUKRS, r.BELNR, r.GJAHR, r.LIFNR,
+           l.NAME1                                                AS VENDOR_NAME,
+           r.XBLNR, r.BLDAT, r.CPUDT, r.USNAM,
+           r.RMWWR                                               AS AMOUNT,
+           r.WAERS,
+           'land1=' || IFNULL(l.LAND1, '')                        AS DETAIL
+      FROM "SAP_FRA_CORE_S4"."RBKP" r
+      JOIN "SAP_FRA_CORE_S4"."LFA1" l ON l.LIFNR = r.LIFNR
+     WHERE l.STCD1  = ''
+       AND l.STCD2  = ''
+       AND l.STCD3  = ''
+       AND l.STCD4  = ''
+       AND l.STCEG  = '';
+END
+/********* End Procedure Script ************/</definition>
+    </calculationView>
+  </calculationViews>
+  <logicalModel id="Script_View">
+    <descriptions/>
+    <attributes>
+      <attribute id="RISK_REASON" order="1"><descriptions defaultDescription="Risk reason"/>
+        <keyMapping columnObjectName="Script_View" columnName="RISK_REASON"/></attribute>
+      <attribute id="BUKRS" order="2"><descriptions defaultDescription="Company code"/>
+        <keyMapping columnObjectName="Script_View" columnName="BUKRS"/></attribute>
+      <attribute id="BELNR" order="3"><descriptions defaultDescription="Invoice doc number"/>
+        <keyMapping columnObjectName="Script_View" columnName="BELNR"/></attribute>
+      <attribute id="GJAHR" order="4"><descriptions defaultDescription="Fiscal year"/>
+        <keyMapping columnObjectName="Script_View" columnName="GJAHR"/></attribute>
+      <attribute id="LIFNR" order="5"><descriptions defaultDescription="Vendor"/>
+        <keyMapping columnObjectName="Script_View" columnName="LIFNR"/></attribute>
+      <attribute id="VENDOR_NAME" order="6"><descriptions defaultDescription="Vendor name"/>
+        <keyMapping columnObjectName="Script_View" columnName="VENDOR_NAME"/></attribute>
+      <attribute id="XBLNR" order="7"><descriptions defaultDescription="Vendor reference"/>
+        <keyMapping columnObjectName="Script_View" columnName="XBLNR"/></attribute>
+      <attribute id="BLDAT" order="8"><descriptions defaultDescription="Document date"/>
+        <keyMapping columnObjectName="Script_View" columnName="BLDAT"/></attribute>
+      <attribute id="CPUDT" order="9"><descriptions defaultDescription="Posting/entry date"/>
+        <keyMapping columnObjectName="Script_View" columnName="CPUDT"/></attribute>
+      <attribute id="USNAM" order="10"><descriptions defaultDescription="Entered by"/>
+        <keyMapping columnObjectName="Script_View" columnName="USNAM"/></attribute>
+      <attribute id="WAERS" order="11"><descriptions defaultDescription="Currency"/>
+        <keyMapping columnObjectName="Script_View" columnName="WAERS"/></attribute>
+      <attribute id="DETAIL" order="12"><descriptions defaultDescription="Detail"/>
+        <keyMapping columnObjectName="Script_View" columnName="DETAIL"/></attribute>
+    </attributes>
+    <calculatedAttributes/>
+    <privateDataFoundation>
+      <tableProxies/>
+      <joins/>
+      <layout><shapes/></layout>
+    </privateDataFoundation>
+    <baseMeasures>
+      <measure id="AMOUNT" order="13" aggregationType="sum" measureType="simple">
+        <descriptions defaultDescription="Amount in document currency"/>
+        <measureMapping columnObjectName="Script_View" columnName="AMOUNT"/>
+      </measure>
+    </baseMeasures>
+    <calculatedMeasures/>
+    <restrictedMeasures/>
+    <localDimensions/>
+  </logicalModel>
+  <layout>
+    <shapes>
+      <shape modelObjectName="Output" modelObjectNameSpace="MeasureGroup">
+        <upperLeftCorner x="40" y="85"/>
+      </shape>
+    </shapes>
+  </layout>
+</Calculation:scenario>
